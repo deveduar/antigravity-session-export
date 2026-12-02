@@ -18,15 +18,15 @@ def _server_pids() -> set[int]:
         return set()
 
 
-def _launcher() -> str:
-    override = os.environ.get("ANTIGRAVITY_LAUNCHER")
-    if override:
-        return override
+def _launcher(explicit: str | None = None) -> str:
+    for value in (explicit, os.environ.get("ANTIGRAVITY_LAUNCHER")):
+        if value and value.strip():
+            return value.strip()
     if platform.system() == "Windows":
         roots = [
             Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Antigravity",
             Path(os.environ.get("ProgramFiles", "")) / "Antigravity",
-            Path("D:/Antigravity"),
+            Path(os.environ.get("ProgramFiles(x86)", "")) / "Antigravity",
         ]
         for root in roots:
             candidate = root / "Antigravity.exe"
@@ -37,17 +37,13 @@ def _launcher() -> str:
             if found:
                 return found
     else:
-        for name in ("wrapped-antigravity", "antigravity"):
+        for name in ("wrapped-antigravity", "antigravity", "Antigravity"):
             found = shutil.which(name)
             if found:
                 return found
-        for candidate in (
-            Path("/mnt/d/Antigravity/Antigravity.exe"),
-            Path("/mnt/c/Program Files/Antigravity/Antigravity.exe"),
-        ):
-            if candidate.is_file():
-                return str(candidate)
-    raise RuntimeError("Antigravity launcher not found; set ANTIGRAVITY_LAUNCHER")
+    raise RuntimeError(
+        "Antigravity launcher not found; pass --antigravity-launcher or set ANTIGRAVITY_LAUNCHER"
+    )
 
 
 def _terminate(pid: int) -> None:
@@ -66,9 +62,10 @@ def _terminate(pid: int) -> None:
 
 
 class ManagedLaunch:
-    def __init__(self, enabled: bool, timeout: float = 90.0) -> None:
+    def __init__(self, enabled: bool, timeout: float = 90.0, launcher: str | None = None) -> None:
         self.enabled = enabled
         self.timeout = timeout
+        self.launcher = launcher
         self._process: subprocess.Popen[bytes] | None = None
         self._pids: set[int] = set()
         self._before: set[int] = set()
@@ -77,7 +74,7 @@ class ManagedLaunch:
         if not self.enabled or self._process is not None:
             return
         self._before = _server_pids()
-        executable = _launcher()
+        executable = _launcher(self.launcher)
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
         self._process = subprocess.Popen(
             [executable],

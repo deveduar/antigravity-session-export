@@ -47,6 +47,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--dry-run", action="store_true", help="Resolve sessions without writing files")
     parser.add_argument("--antigravity-autostart", action="store_true",
                         help="Start Antigravity only if an offline .pb export needs live fallback")
+    parser.add_argument("--antigravity-launcher",
+                        help="Antigravity executable path for autostart fallback; overrides ANTIGRAVITY_LAUNCHER")
     return parser
 
 
@@ -124,6 +126,7 @@ def main(argv: list[str] | None = None) -> int:
         selection=selection,
         dry_run=args.dry_run,
         autostart=args.antigravity_autostart,
+        launcher=args.antigravity_launcher,
         content=content,
         products=_products(args),
     )

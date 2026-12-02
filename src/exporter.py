@@ -887,6 +887,7 @@ def export_all(
     selection: SelectionOptions | None = None,
     dry_run: bool = False,
     autostart: bool = False,
+    launcher: str | None = None,
     content: ContentOptions | None = None,
     products: tuple[str, ...] | None = None,
 ) -> dict[str, Any]:
@@ -919,7 +920,7 @@ def export_all(
     exported = failed = 0
     decoded: list[tuple[dict[str, Any], SessionSource, Conversation | None, str | None]] = []
 
-    launch = ManagedLaunch(autostart)
+    launch = ManagedLaunch(autostart, launcher=launcher)
     try:
         for record in records:
             source = by_key[(record["surface"], record["session_id"])]

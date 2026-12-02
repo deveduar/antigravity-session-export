@@ -80,7 +80,7 @@ Legacy `.pb` decoding:
   local language server over loopback RPC.
 - The CSRF token stays in memory and is sent only to `127.0.0.1`.
 - `--antigravity-autostart` may start and stop Antigravity only at that fallback.
-- `ANTIGRAVITY_LAUNCHER` overrides executable discovery.
+- Launcher discovery is portable: explicit `--antigravity-launcher`, then `ANTIGRAVITY_LAUNCHER`, then standard PATH/OS install locations. No machine-specific paths are hardcoded; set one of those overrides on systems with non-standard installs.
 
 ## Command cheat sheet
 
