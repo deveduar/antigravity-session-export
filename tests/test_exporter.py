@@ -29,6 +29,58 @@ SID = "12345678-1234-1234-1234-123456789abc"
 
 
 class ExporterTests(unittest.TestCase):
+    def test_launcher_protocol_check_probe_and_export(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            home = Path(temp_dir)
+            brain = self._brain(home)
+            transcript = brain / SID / ".system_generated" / "logs" / "transcript.jsonl"
+            self._write_transcript(transcript)
+            output = home / "launcher-output"
+
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(io.StringIO()):
+                check_code = main(["launcher", "check", "--source", str(brain), "--json"])
+            check = json.loads(stdout.getvalue())
+            self.assertEqual(check_code, 0)
+            self.assertEqual(check["status"], "ready")
+            self.assertEqual(len(check["sessions"]), 1)
+
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(io.StringIO()):
+                probe_code = main(["launcher", "source-probe", "--source", str(brain), "--json"])
+            probe = json.loads(stdout.getvalue())
+            self.assertEqual(probe_code, 0)
+            self.assertTrue(probe["sessions"][0]["revision"])
+
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(io.StringIO()):
+                export_code = main([
+                    "launcher", "export", "--source", str(brain), "--action", "corpus",
+                    "--output-dir", str(output), "--run-label", "protocol-test", "--json",
+                ])
+            exported = json.loads(stdout.getvalue())
+            self.assertEqual(export_code, 0)
+            self.assertEqual(exported["status"], "ok")
+            self.assertTrue((Path(exported["run_dir"]) / "corpus.jsonl").is_file())
+
+    def test_launcher_protocol_no_data_does_not_report_previous_run(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            output = root / "out"
+            previous = output / "older-run"
+            previous.mkdir(parents=True)
+            (previous / "metadata.json").write_text("{}", encoding="utf-8")
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(io.StringIO()):
+                result = main([
+                    "launcher", "export", "--source", str(root / "missing-brain"),
+                    "--action", "corpus", "--output-dir", str(output), "--json",
+                ])
+            payload = json.loads(stdout.getvalue())
+            self.assertEqual(result, 2)
+            self.assertEqual(payload["status"], "no_data")
+            self.assertEqual(payload["sessions_found"], 0)
+
     def _write_db(self, path: Path, sid: str = SID, question: str = "Question", answer: str = "Answer") -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         with sqlite3.connect(path) as conn:

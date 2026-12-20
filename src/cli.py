@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
 import json
 import sys
 from pathlib import Path
@@ -13,6 +15,7 @@ from selection import SelectionOptions
 
 
 ORDERS = ("updated-asc", "updated-desc", "id-asc", "id-desc")
+PROTOCOL_EXIT_NO_DATA = 2
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -70,6 +73,7 @@ def _selection(args: argparse.Namespace) -> SelectionOptions:
         order=args.order,
     )
 
+    PROTOCOL_EXIT_NO_DATA = 2
 
 def _products(args: argparse.Namespace) -> tuple[str, ...]:
     return tuple(dict.fromkeys(args.products or DEFAULT_PRODUCTS))
@@ -88,7 +92,166 @@ def _envelope(sessions: list[dict[str, Any]], selection: SelectionOptions) -> di
     }
 
 
+def _launcher_options(items: list[str]) -> list[str]:
+    value_flags = {
+        "antigravity_launcher": "--antigravity-launcher",
+        "filter": "--filter",
+        "last": "--last",
+        "order": "--order",
+        "sessions": "--sessions",
+        "since": "--since",
+        "surface": "--surface",
+    }
+    boolean_flags = {
+        "antigravity_autostart": "--antigravity-autostart",
+        "include_raw_reasoning": "--include-raw-reasoning",
+    }
+    parsed: dict[str, str] = {}
+    for item in items:
+        key, separator, value = item.partition("=")
+        key = key.strip().lower().replace("-", "_")
+        if not separator or not key or key in parsed:
+            raise ValueError(f"invalid or duplicate launcher option {item!r}")
+        if key not in value_flags and key not in boolean_flags:
+            raise ValueError(f"unsupported launcher option {key!r}")
+        parsed[key] = value.strip()
+
+    result: list[str] = []
+    for key, value in parsed.items():
+        if key in boolean_flags:
+            if value.lower() not in {"true", "false"}:
+                raise ValueError(f"launcher option {key!r} must be true or false")
+            if value.lower() == "true":
+                result.append(boolean_flags[key])
+            continue
+        result.extend([value_flags[key], value])
+    return result
+
+
+def run_launcher_command(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="export_sessions.py launcher")
+    parser.add_argument("command", choices=("manifest", "check", "export", "sessions", "source-probe"))
+    parser.add_argument("--source")
+    parser.add_argument("--action")
+    parser.add_argument("--output-dir")
+    parser.add_argument("--run-label")
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--option", action="append", default=[])
+    parser.add_argument("--json", action="store_true", required=True)
+    args = parser.parse_args(argv)
+
+    if args.command == "manifest":
+        print((Path(__file__).resolve().parents[1] / "launcher-exporter.json").read_text(encoding="utf-8"))
+        return 0
+
+    actions = {
+        "conversation": ["--preset", "conversation", "--content", "prompts", "--content", "answers", "--content", "reasoning"],
+        "prompts": ["--preset", "prompts", "--content", "prompts"],
+        "markdown": ["--preset", "markdown"],
+        "reasoning": ["--preset", "reasoning", "--content", "reasoning"],
+        "tool-calls": ["--preset", "complete", "--content", "tool-calls"],
+        "tool-results": ["--preset", "complete", "--content", "tool-results", "--content", "tool-steps"],
+        "tool-steps": ["--preset", "complete", "--content", "tool-steps"],
+        "jsonl": ["--preset", "complete", "--product", "corpus"],
+        "corpus": ["--preset", "complete", "--product", "corpus"],
+        "memory": ["--preset", "complete", "--product", "memory"],
+        "complete": ["--preset", "complete", "--product", "markdown", "--product", "memory", "--product", "corpus"],
+        "full": ["--preset", "complete", "--product", "markdown", "--product", "memory", "--product", "corpus"],
+    }
+    try:
+        native_args: list[str] = []
+        if args.source:
+            native_args.extend(["--antigravity-dir", args.source])
+        native_args.extend(_launcher_options(args.option))
+
+        if args.command in {"check", "sessions", "source-probe"}:
+            native_args.extend(["--check" if args.command == "check" else "--list-sessions", "--json"])
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                result = main(native_args)
+            diagnostic = stderr.getvalue().strip()
+            if diagnostic:
+                print(diagnostic, file=sys.stderr)
+            try:
+                payload = json.loads(stdout.getvalue())
+            except json.JSONDecodeError:
+                payload = None
+            if not isinstance(payload, dict):
+                print(json.dumps({"status": "error", "error": diagnostic or "Antigravity exporter returned invalid JSON"}))
+                return 1
+            if result == 3 or payload.get("status") == "no_data":
+                payload["status"] = "no_data"
+                print(json.dumps(payload, ensure_ascii=False))
+                return PROTOCOL_EXIT_NO_DATA
+            if result != 0:
+                payload["status"] = "error"
+                payload["error"] = diagnostic or "Antigravity check failed"
+                print(json.dumps(payload, ensure_ascii=False))
+                return 1
+            payload["status"] = "ready"
+            print(json.dumps(payload, ensure_ascii=False))
+            return 0
+
+        action = args.action or DEFAULT_PRESET
+        if action not in actions:
+            raise ValueError(f"unsupported action {action!r}; choose {', '.join(sorted(actions))}")
+        if not args.output_dir:
+            raise ValueError("export requires --output-dir")
+        output_root = Path(args.output_dir)
+        before = {path.resolve() for path in output_root.iterdir() if path.is_dir()} if output_root.is_dir() else set()
+        native_args.extend(actions[action])
+        native_args.extend(["--output", args.output_dir, "--run-label", args.run_label or action])
+        if args.dry_run:
+            native_args.append("--dry-run")
+
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            result = main(native_args)
+        diagnostic = stderr.getvalue().strip()
+        if diagnostic:
+            print(diagnostic, file=sys.stderr)
+        if result != 0:
+            print(json.dumps({"status": "error", "error": diagnostic or "Antigravity export failed"}))
+            return 1
+        if args.dry_run:
+            print(json.dumps({"status": "ok", "dry_run": True, "run_dir": None}))
+            return 0
+
+        candidates = [
+            path for path in output_root.iterdir()
+            if path.is_dir() and path.resolve() not in before
+        ] if output_root.is_dir() else []
+        if not candidates:
+            print(json.dumps({"status": "no_data", "no_data_reason": "no Antigravity sessions exported", "sessions_found": 0}))
+            return PROTOCOL_EXIT_NO_DATA
+        run_dir = candidates[0]
+        try:
+            metadata = json.loads((run_dir / "metadata.json").read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as error:
+            print(json.dumps({"status": "error", "error": f"cannot read run metadata: {error}"}))
+            return 1
+        written = sorted(
+            path.relative_to(run_dir).as_posix()
+            for path in run_dir.rglob("*") if path.is_file() and path.name != "metadata.json"
+        )
+        print(json.dumps({
+            "status": "ok",
+            "run_dir": str(run_dir),
+            "sessions_found": metadata.get("counts", {}).get("exported", 0),
+            "artifacts": written,
+        }, ensure_ascii=False))
+        return 0
+    except (OSError, ValueError) as error:
+        print(json.dumps({"status": "error", "error": str(error)}))
+        return 1
+
+
 def main(argv: list[str] | None = None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv[:1] == ["launcher"]:
+        return run_launcher_command(argv[1:])
     args = build_parser().parse_args(argv)
     if args.version:
         print(f"antigravity-session-export {__version__}")

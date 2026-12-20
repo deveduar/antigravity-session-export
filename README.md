@@ -35,6 +35,27 @@ instead of `python3` on Windows.
 
 The source modules live directly in `src/`.
 
+## Launcher protocol
+
+`launcher-exporter.json` declares the additive `ai-export-launcher` v1 surface
+used by a coordinating launcher. It maps the exporter's native presets and
+products without changing the commands documented below.
+
+```bash
+python3 export_sessions.py launcher manifest --json
+python3 export_sessions.py launcher check --json
+python3 export_sessions.py launcher sessions --json
+python3 export_sessions.py launcher source-probe --json
+python3 export_sessions.py launcher export --action conversation --output-dir ./exports --run-label conversation --json
+```
+
+`manifest` prints the exact `launcher-exporter.json` object for remote launchers. Use `--source` for the brain directory and repeat `--option key=value` for the
+supported native selection/autostart options. Read-only commands return
+`ready`, `no_data`, or `error`; export returns `ok`, `no_data`, or `error`.
+With `--json`, stdout is one protocol envelope and diagnostics are written to
+stderr. Exit code `0` means success, `2` means `no_data` (translated from the
+native exit code `3`), and `1` means an error.
+
 ## Sources and discovery
 
 Source types:

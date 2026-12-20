@@ -1,0 +1,32 @@
+{
+  "protocol": "ai-export-launcher",
+  "protocol_version": 1,
+  "id": "antigravity",
+  "entrypoint": "export_sessions.py",
+  "default_action": "conversation",
+  "actions": {
+    "complete": {"streams": ["corpus", "memory"], "files": ["corpus.jsonl", "memory.jsonl"]},
+    "conversation": {"streams": [], "files": []},
+    "corpus": {"streams": ["corpus"], "files": ["corpus.jsonl"]},
+    "full": {"streams": ["corpus", "memory"], "files": ["corpus.jsonl", "memory.jsonl"]},
+    "jsonl": {"streams": ["corpus"], "files": ["corpus.jsonl"]},
+    "markdown": {"streams": [], "files": []},
+    "memory": {"streams": ["memory"], "files": ["memory.jsonl"]},
+    "prompts": {"streams": [], "files": []},
+    "reasoning": {"streams": [], "files": []},
+    "tool-calls": {"streams": [], "files": []},
+    "tool-results": {"streams": [], "files": []},
+    "tool-steps": {"streams": [], "files": []}
+  },
+  "recipes": {
+    "broad": "complete",
+    "conversation": "conversation",
+    "corpus": "corpus",
+    "markdown": "markdown",
+    "memory": "memory",
+    "prompts": "prompts",
+    "tools": "tool-results"
+  },
+  "source_env": ["ANTIGRAVITY_BRAIN_DIR"],
+  "supports_dry_run": true
+}

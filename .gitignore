@@ -5,3 +5,4 @@ __pycache__/
 export/
 .ai-session-export-*.json
 .export_state.json
+*.egg-info/
