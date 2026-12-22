@@ -9,6 +9,12 @@ newest first.
 
 - Added `launcher-exporter.json` and the additive `launcher manifest|check|export|sessions|source-probe --json` interface for `ai-export-launcher` v1. The dispatcher maps native actions without changing the native CLI, translates no-data exit code `3` to protocol exit code `2`, reports only the newly created export run, and returns the manifest for remote launchers.
 
+### Fixed
+
+- Session dates, filenames, and project-folder dates now use conversation
+  timestamps instead of the copied source file's modification time. Markdown,
+  memory, corpus, and session metadata expose `created_at` where available.
+
 ### Changed
 
 - Restored explanatory comments above README command examples and brought back

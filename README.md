@@ -259,7 +259,10 @@ python3 export_sessions.py --preset complete --product markdown --product memory
 
 Naming and fields:
 
-- Dates are UTC source modification times, not run time.
+- Dates use UTC conversation timestamps when available, not export run time.
+  `created_at` is the earliest user/assistant message and `modified_at` is the
+  latest available source-step timestamp. File modification time is used only
+  when the source has no usable timestamps.
 - Group date is the newest exported session date for that project.
 - Group name uses the decoded workspace's last path component plus a stable URI
   hash, or a single `no-project` component.

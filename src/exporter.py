@@ -261,7 +261,12 @@ def _live_conversation(source: SessionSource) -> Conversation:
             if platform_is_windows_path(workspace):
                 workspace = workspace[1:]
             break
-    dates = [turn.created_at_ms for turn in turns if turn.created_at_ms]
+    dates = [
+        _timestamp_ms(step.get("createdAt") or step.get("created_at"))
+        for step in steps
+        if isinstance(step, dict)
+    ]
+    dates = [timestamp for timestamp in dates if timestamp is not None]
     modified = max(dates, default=int(source.path.stat().st_mtime * 1000))
     conversation = Conversation(source.session_id, str(trajectory.get("trajectoryId") or ""), title,
                                 workspace, tuple(turns), modified, len(steps))
@@ -278,6 +283,7 @@ def _jsonl_conversation(source: SessionSource) -> Conversation:
     steps: list[dict[str, Any]] = []
     turns: list[Turn] = []
     records: list[TranscriptRecord] = []
+    timestamps: list[int] = []
     with source.path.open("r", encoding="utf-8") as handle:
         for line_number, raw in enumerate(handle, 1):
             if not raw.strip():
@@ -289,9 +295,11 @@ def _jsonl_conversation(source: SessionSource) -> Conversation:
             if not isinstance(step, dict):
                 continue
             steps.append(step)
+            timestamp = _timestamp_ms(step.get("created_at") or step.get("createdAt"))
+            if timestamp is not None:
+                timestamps.append(timestamp)
             kind, origin = step.get("type"), step.get("source")
             text = _json_text(step.get("content") or step.get("response") or "")
-            timestamp = _timestamp_ms(step.get("created_at") or step.get("createdAt"))
             step_index = step.get("step_index", step.get("stepIndex"))
             step_index = int(step_index) if isinstance(step_index, (int, float)) else None
             status = str(step.get("status") or "")
@@ -319,7 +327,7 @@ def _jsonl_conversation(source: SessionSource) -> Conversation:
         "",
     )
     title = source.title or first_line_title(title_source)
-    modified = int(source.path.stat().st_mtime * 1000)
+    modified = max(timestamps, default=int(source.path.stat().st_mtime * 1000))
     return Conversation(
         source.session_id, "", title, source.workspace, tuple(turns),
         modified, len(steps), reasoning, tool_calls, tool_steps, tuple(records),
@@ -384,7 +392,11 @@ def session_record(source: SessionSource) -> dict[str, Any]:
     title = source.title or (preview.title if preview else "")
     step_count = preview.step_count if preview else 0
     workspace = source.workspace or (preview.workspace_uri if preview else "")
-    updated_ms = int(stat.st_mtime * 1000) if stat else 0
+    updated_ms = (
+        preview.modified_at_ms
+        if preview
+        else int(stat.st_mtime * 1000) if stat else 0
+    )
     return {
         "id": f"{source.surface}:{source.session_id}",
         "session_id": source.session_id,
@@ -392,6 +404,7 @@ def session_record(source: SessionSource) -> dict[str, Any]:
         "storage_format": source.storage_format,
         "title": title,
         "project_directory": workspace,
+        "created_at": utc_iso(preview.created_at_ms if preview else None),
         "archived": False,
         "step_count": step_count,
         "updated": utc_iso(updated_ms),
@@ -420,7 +433,6 @@ def list_sessions(
 
 def _load_conversation(
     source: SessionSource,
-    record: dict[str, Any],
     launch: ManagedLaunch,
     content: ContentOptions,
 ) -> Conversation:
@@ -442,12 +454,8 @@ def _load_conversation(
                     f"offline .pb decode failed ({offline_exc}); "
                     f"live fallback failed ({live_exc})"
                 ) from live_exc
-    modified_ms = int(record.get("last_modified_time") or 0) // 1_000_000
-    if not modified_ms:
-        modified_ms = int(source.path.stat().st_mtime * 1000)
     conversation = replace(
         conversation,
-        modified_at_ms=modified_ms,
         title=source.title or conversation.title,
         workspace_uri=source.workspace or conversation.workspace_uri,
     )
@@ -583,6 +591,8 @@ def _render(conversation: Conversation, surface: str, content: ContentOptions | 
         f"session_id: {json.dumps(conversation.session_id, ensure_ascii=False)}",
         f"title: {json.dumps(title, ensure_ascii=False)}",
         f"date: {json.dumps(date_text)}",
+        f"created_at: {json.dumps(utc_iso(conversation.created_at_ms))}",
+        f"modified_at: {json.dumps(utc_iso(conversation.modified_at_ms))}",
         f"message_count: {len(conversation.turns)}",
     ]
     if conversation.workspace_uri:
@@ -694,6 +704,7 @@ def _session_base(conversation: Conversation, surface: str, source_path: Path) -
         "session_id": conversation.session_id,
         "trajectory_id": conversation.trajectory_id,
         "title": conversation.title,
+        "created_at": utc_iso(conversation.created_at_ms),
         "date": datetime.fromtimestamp(conversation.modified_at_ms / 1000, tz=timezone.utc).date().isoformat(),
         "modified_at": utc_iso(conversation.modified_at_ms),
         "workspace_uri": conversation.workspace_uri,
@@ -926,7 +937,7 @@ def export_all(
             source = by_key[(record["surface"], record["session_id"])]
             source_record = session_record(source)
             try:
-                conversation = _load_conversation(source, source_record, launch, content)
+                conversation = _load_conversation(source, launch, content)
                 if not has_selected_content(conversation, content):
                     raise ValueError("conversation has no exportable selected content")
                 error = None

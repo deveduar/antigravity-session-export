@@ -11,6 +11,7 @@ from db import (
     first_line_title,
     _fields,
     _string_field,
+    _step_time_ms,
     _turn_from_step,
     _varint_field,
 )
@@ -83,7 +84,15 @@ def read_legacy_pb(path: Path) -> Conversation:
     session_id = _string_field(plain, 6) or path.stem
     trajectory_id = _string_field(plain, 1)
     title = first_line_title(turns[0].text) if turns else ""
-    modified = max((turn.created_at_ms or 0) for turn in turns)
+    timestamps = []
+    for step in steps:
+        try:
+            timestamp = _step_time_ms(step)
+        except ValueError:
+            continue
+        if timestamp:
+            timestamps.append(timestamp)
+    modified = max(timestamps, default=0)
     conversation = Conversation(
         session_id=session_id,
         trajectory_id=trajectory_id,

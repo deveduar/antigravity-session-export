@@ -81,7 +81,15 @@ class ExporterTests(unittest.TestCase):
             self.assertEqual(payload["status"], "no_data")
             self.assertEqual(payload["sessions_found"], 0)
 
-    def _write_db(self, path: Path, sid: str = SID, question: str = "Question", answer: str = "Answer") -> None:
+    def _write_db(
+        self,
+        path: Path,
+        sid: str = SID,
+        question: str = "Question",
+        answer: str = "Answer",
+        created_seconds: int = 1_763_481_600,
+        updated_seconds: int = 1_763_481_605,
+    ) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         with sqlite3.connect(path) as conn:
             conn.execute("CREATE TABLE trajectory_meta (trajectory_id TEXT, cascade_id TEXT)")
@@ -91,8 +99,8 @@ class ExporterTests(unittest.TestCase):
             )
             conn.executemany(
                 "INSERT INTO steps VALUES (?, ?, ?)",
-                [(0, 14, _step(14, question, 1_763_481_600)),
-                 (1, 15, _step(15, answer, 1_763_481_605))],
+                [(0, 14, _step(14, question, created_seconds)),
+                 (1, 15, _step(15, answer, updated_seconds))],
             )
 
     def _conversations(self, home: Path) -> Path:
@@ -155,10 +163,12 @@ class ExporterTests(unittest.TestCase):
             run_dir = output / result["run_id"]
             self.assertTrue(re.fullmatch(r"\d{8}T\d{6}Z_conversation", result["run_id"]))
             markdown_path = next(run_dir.rglob("*.md"))
-            self.assertTrue(markdown_path.parent.name.startswith("2026-11-10_"))
+            self.assertTrue(markdown_path.parent.name.startswith("2025-11-18_"))
             self.assertTrue(markdown_path.name.endswith(".conversation.md"))
             markdown = markdown_path.read_text(encoding="utf-8")
-            self.assertIn('date: "2026-11-10"', markdown)
+            self.assertIn('date: "2025-11-18"', markdown)
+            self.assertIn('created_at: "2025-11-18T16:00:00Z"', markdown)
+            self.assertIn('modified_at: "2025-11-18T16:00:05Z"', markdown)
             self.assertIsNotNone(re.search(r"^## User — \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$", markdown, re.M))
             self.assertIsNotNone(re.search(r"^## Assistant — \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$", markdown, re.M))
             self.assertIn("Question", markdown)
@@ -168,6 +178,8 @@ class ExporterTests(unittest.TestCase):
             self.assertEqual(metadata["preset"], "conversation")
             self.assertEqual(metadata["sessions"][0]["surface"], "standard")
             self.assertEqual(metadata["sessions"][0]["status"], "exported")
+            self.assertEqual(metadata["sessions"][0]["created_at"], "2025-11-18T16:00:00Z")
+            self.assertEqual(metadata["sessions"][0]["updated"], "2025-11-18T16:00:05Z")
             self.assertTrue((run_dir / metadata["sessions"][0]["output_file"]).is_file())
 
     def test_markdown_names_include_project_and_session_titles(self) -> None:
@@ -187,8 +199,8 @@ class ExporterTests(unittest.TestCase):
                 result = export_all(home / "out", home=home)
 
             markdown_path = next((home / "out" / result["run_id"]).rglob("*.md"))
-            self.assertRegex(markdown_path.parent.name, r"^2026-11-10_my-app_[0-9a-f]{12}$")
-            self.assertEqual(markdown_path.name, "2026-11-10_Plan_title_standard.conversation.md")
+            self.assertRegex(markdown_path.parent.name, r"^2025-11-18_my-app_[0-9a-f]{12}$")
+            self.assertEqual(markdown_path.name, "2025-11-18_Plan_title_standard.conversation.md")
 
     def test_sessions_without_workspace_group_under_single_no_project_folder(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -212,7 +224,7 @@ class ExporterTests(unittest.TestCase):
 
             markdown_paths = sorted((home / "out" / result["run_id"]).rglob("*.md"))
             self.assertEqual((result["exported"], result["failed"]), (2, 0))
-            self.assertEqual({path.parent.name for path in markdown_paths}, {"2026-11-10_no-project"})
+            self.assertEqual({path.parent.name for path in markdown_paths}, {"2025-11-18_no-project"})
 
     def test_same_project_group_uses_newest_session_date_in_folder_name(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -220,8 +232,15 @@ class ExporterTests(unittest.TestCase):
             other = "aaaaaaaa-1234-1234-1234-123456789abc"
             first_path = self._conversations(home) / f"{SID}.db"
             second_path = self._conversations(home) / f"{other}.db"
-            self._write_db(first_path)
-            self._write_db(second_path, other)
+            first_time = int(datetime(2026, 11, 10, 12, tzinfo=timezone.utc).timestamp())
+            second_time = int(datetime(2026, 11, 14, 12, tzinfo=timezone.utc).timestamp())
+            self._write_db(first_path, created_seconds=first_time, updated_seconds=first_time + 5)
+            self._write_db(
+                second_path,
+                other,
+                created_seconds=second_time,
+                updated_seconds=second_time + 5,
+            )
             self._mtime(first_path, day=10)
             self._mtime(second_path, day=14)
             workspace = "file:///workspace/My%20Project/my-app"
@@ -279,10 +298,26 @@ class ExporterTests(unittest.TestCase):
             newer = "bbbbbbbb-1234-1234-1234-123456789abc"
             old_path = self._conversations(home) / f"{older}.db"
             new_path = self._conversations(home) / f"{newer}.db"
-            self._write_db(old_path, older, "Old question", "Old answer")
-            self._write_db(new_path, newer, "New question", "New answer")
-            os.utime(old_path, (1_700_000_000, 1_700_000_000))
-            os.utime(new_path, (1_800_000_000, 1_800_000_000))
+            old_time = int(datetime(2026, 11, 10, 12, tzinfo=timezone.utc).timestamp())
+            new_time = int(datetime(2026, 11, 14, 12, tzinfo=timezone.utc).timestamp())
+            self._write_db(
+                old_path,
+                older,
+                "Old question",
+                "Old answer",
+                created_seconds=old_time,
+                updated_seconds=old_time + 5,
+            )
+            self._write_db(
+                new_path,
+                newer,
+                "New question",
+                "New answer",
+                created_seconds=new_time,
+                updated_seconds=new_time + 5,
+            )
+            os.utime(old_path, (1_800_000_000, 1_800_000_000))
+            os.utime(new_path, (1_700_000_000, 1_700_000_000))
             output = home / "exports" / "antigravity"
 
             result = export_all(output, home=home, selection=SelectionOptions(last=1))
@@ -559,7 +594,7 @@ class ExporterTests(unittest.TestCase):
             self.assertEqual((result["exported"], result["failed"]), (1, 0))
             run_dir = output / result["run_id"]
             markdown_path = next(run_dir.rglob("*.md"))
-            self.assertTrue(markdown_path.parent.name.startswith("2026-11-10_"))
+            self.assertTrue(markdown_path.parent.name.startswith("2026-11-14_"))
             self.assertTrue(markdown_path.name.endswith(".complete.md"))
             markdown = markdown_path.read_text(encoding="utf-8")
             self.assertIn("Antigravity plan", markdown)
@@ -583,7 +618,9 @@ class ExporterTests(unittest.TestCase):
             self.assertEqual(memory["record_type"], "session")
             self.assertEqual(memory["schema_version"], 2)
             self.assertEqual(memory["surface"], "standard")
-            self.assertEqual(memory["date"], "2026-11-10")
+            self.assertEqual(memory["date"], "2026-11-14")
+            self.assertEqual(memory["created_at"], "2026-11-14T19:12:21Z")
+            self.assertEqual(memory["modified_at"], "2026-11-14T19:12:25Z")
             self.assertEqual(memory["workspace_uri"], "file:///workspace/project")
             self.assertEqual([message["role"] for message in memory["messages"]], ["assistant", "user"])
             self.assertEqual(memory["system_messages"][0]["text"],

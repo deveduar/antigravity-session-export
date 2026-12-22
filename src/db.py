@@ -83,6 +83,11 @@ class Conversation:
     tool_steps: tuple[ToolStep, ...] = ()
     transcript_records: tuple[TranscriptRecord, ...] = ()
 
+    @property
+    def created_at_ms(self) -> int | None:
+        timestamps = [turn.created_at_ms for turn in self.turns if turn.created_at_ms]
+        return min(timestamps) if timestamps else None
+
 
 def _sqlite_uri(path: Path) -> str:
     absolute = path.resolve()
@@ -248,12 +253,22 @@ def read_conversation_db(path: Path) -> Conversation:
         rows = conn.execute(
             f"SELECT step_type, step_payload FROM {table} ORDER BY {order_by}"
         )
-        turns = tuple(
-            turn
-            for step_type, payload in rows
-            if isinstance(payload, (bytes, bytearray, memoryview))
-            and (turn := _turn_from_step(int(step_type), bytes(payload))) is not None
-        )
+        turns_list: list[Turn] = []
+        timestamps: list[int] = []
+        for step_type, payload in rows:
+            if not isinstance(payload, (bytes, bytearray, memoryview)):
+                continue
+            payload = bytes(payload)
+            try:
+                timestamp = _step_time_ms(payload)
+            except ValueError:
+                timestamp = None
+            if timestamp is not None:
+                timestamps.append(timestamp)
+            turn = _turn_from_step(int(step_type), payload)
+            if turn is not None:
+                turns_list.append(turn)
+        turns = tuple(turns_list)
 
         trajectory_id = ""
         session_id = path.stem
@@ -277,7 +292,7 @@ def read_conversation_db(path: Path) -> Conversation:
 
                 workspace_uri = _read_workspace_uri(conn)
         title = first_line_title(turns[0].text) if turns else ""
-        latest = max((turn.created_at_ms or 0) for turn in turns)
+        latest = max(timestamps, default=0)
         step_count = int(conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
         return Conversation(
             session_id=session_id,
